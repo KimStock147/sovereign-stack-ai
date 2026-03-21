@@ -1,0 +1,46 @@
+{
+  "name": "@signum/sovereign-stack-ai",
+  "version": "1.0.0",
+  "description": "AI participant layer for the Sovereign Stack community communications network",
+  "main": "dist/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "ts-node src/start-ai-node.ts",
+    "build": "tsc",
+    "health": "curl -s http://localhost:8081/health | json_pp",
+    "status": "curl -s http://localhost:8081/status | json_pp",
+    "chat": "curl -s -X POST http://localhost:8081/chat -H 'Content-Type: application/json' -d '{\"sessionId\":\"cli\",\"message\":\"Hello, what is the Sovereign Stack?\"}' | json_pp"
+  },
+  "keywords": [
+    "sovereign-stack",
+    "signum",
+    "nostr",
+    "ai",
+    "decentralized",
+    "community",
+    "communications",
+    "llama",
+    "local-ai"
+  ],
+  "author": "Kim Stock — Sovereign Stack Initiative",
+  "license": "Unlicense",
+  "dependencies": {
+    "@signumjs/core":    "^2.4.0",
+    "@signumjs/crypto":  "^2.4.0",
+    "@signumjs/util":    "^2.4.0",
+    "dotenv":            "^16.0.0",
+    "uuid":              "^9.0.0"
+  },
+  "devDependencies": {
+    "@types/node":  "^20.0.0",
+    "ts-node":      "^10.9.0",
+    "typescript":   "^5.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url":  "https://github.com/SovereignStackInitiative/sovereign-stack-ai"
+  }
+}

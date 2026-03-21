@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+*.gguf
+models/*.gguf
+/tmp/
+*.log
+.DS_Store
