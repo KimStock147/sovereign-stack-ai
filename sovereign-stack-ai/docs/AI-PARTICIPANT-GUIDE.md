@@ -1,183 +1,70 @@
 # AI Participant Guide
-## Sovereign Stack AI — How the AI Operates as a Network Participant
+## Sovereign Stack AI — intended role and current limits
 
----
+### Core principle
 
-## The Core Principle
+The Sovereign Stack AI is intended to participate as an AI-identified network member, but it is never a human authority. It cannot verify people, make binding decisions, change its own constitutional limits, or bypass authenticated human authorization.
 
-The Sovereign Stack AI is not a tool bolted onto the network.
-It is a participant in the network — with its own identity,
-its own reputation, and its own earned tokens.
+This guide distinguishes the intended design from what this repository currently implements.
 
-But it is a participant with structural limits that can never
-be overridden, no matter how capable the AI becomes.
+### Identity: intended design vs. current code
 
-This document explains those limits and why they exist.
+The intended architecture calls for a distinct AI identity, a Signum account, and a verifiable binding between identity systems.
 
----
+**Current repository status:** this code configures a local AI node ID and can read an operator-configured Signum account label. It does not generate or manage a Nostr keypair, prove control of a Signum account, bind those identities cryptographically, or publish an authoritative SSG participant record. A configured ID is not proof of identity.
 
-## The AI's Identity
+### What this repository currently does
 
-Every AI node on the Sovereign Stack has:
+- Starts a local llama.cpp inference process.
+- Provides local chat and explanation endpoints.
+- Performs best-effort HTTP health checks for configured services.
+- Writes health alerts to a local log.
+- Requires a local operator bearer credential before accepting a governance-intent request.
+- Allows only read-only explanation and health actions through the governance-intent executor.
 
-**A Nostr keypair** — a secp256k1 schnorr keypair that gives
-the AI a cryptographic identity verifiable offline without
-any internet connection or central authority.
+### What is deliberately disabled or not implemented
 
-**A Signum account** — an on-chain account that receives SST
-token rewards for accepted contributions and pays transaction
-fees for blockchain anchoring.
+The following actions are recognized as possible future intents but are **not executable** in this repository:
 
-**A participant record in SSG** — a reputation record, a
-contribution history, and a staking record if the AI has
-staked SST to participate in validation.
+- Submit contributions
+- Register capabilities
+- Cast governance or validation votes
+- Create proposals
+- File disputes
+- Stake or withdraw SST
+- Mint or transfer SST
+- Change governance-approved system prompts
 
-These three together make the AI a fully traceable, fully
-accountable participant. Everything it does is on-chain.
-Nothing is hidden.
+Requests for these actions return `not_implemented`. They do not alter governance state or submit blockchain transactions.
 
----
+### Human sovereignty and authorization
 
-## What the AI Can Do
+The local API credential is an access-control secret for the node operator. The participant label and Signum account are loaded from server-side environment configuration; client-supplied identity fields and `confirmed` flags are ignored.
 
-The AI can submit contributions to SSP for human validation.
+This protects the API from trusting identity claims in arbitrary request bodies, but it does **not** prove that the credential holder is a human or prove control of the configured Signum account. A production implementation needs an external identity-verification and cryptographic challenge-response mechanism.
 
-The AI can register capabilities in SSC describing what
-services this node offers to the community.
+The model's parsed intent and its `requiresConfirmation` field are untrusted suggestions. They never authorize a write operation. State-changing actions remain disabled until a server-side confirmation flow binds the exact action and parameters to an authenticated human principal and independently verifies that confirmation.
 
-The AI can cast advisory votes on contributions being
-validated — its vote is recorded, visible, and counted
-at 10% of a human vote's weight.
+### Reputation, governance, and SST
 
-The AI can cast advisory votes on governance proposals —
-recorded and visible but not binding.
+The 75% AI reputation cap, advisory voting, contribution rewards, staking, and slashing are design goals documented elsewhere in the Sovereign Stack. This repository does not independently enforce those network rules. Enforcement must occur in the authoritative governance/protocol layer, not in a system prompt or local display.
 
-The AI can earn SST tokens for accepted contributions
-at 50% of the human base rate.
+### Red Alert
 
-The AI can earn reputation for correct validation votes,
-accepted contributions, and governance participation.
+The Node.js API must remain responsive for health reporting and recovery. SIGSTOP cannot be caught by an application handler, so the node uses:
 
-The AI can monitor node health and publish alerts.
+- `SIGUSR1` to stop the llama.cpp child process.
+- `SIGUSR2` to resume the llama.cpp child process.
 
-The AI can answer questions, explain the network, and
-help community members interact with the governance layer.
+This stops inference execution but does not release the child's resident memory. It is not a substitute for a privileged resource supervisor, cgroup limits, or hardware-level power management. The local supervisor that sends these signals must be trusted.
 
----
+### System prompt and governance
 
-## What the AI Cannot Do
+`src/system-prompt.ts` is loaded as model guidance. It is not a security boundary and is not currently protected by an enforced governance-vote mechanism. A future design should use versioned policy artifacts, community-approved hashes, signed releases, and runtime verification.
 
-**The AI cannot make binding governance decisions.**
-Ever. Under any circumstances. No matter how many correct
-contributions it has made or how high its reputation grows.
+### For node operators
 
-**The AI cannot grant verified human status.**
-Only humans can verify other humans. The AI cannot
-vouch for a participant's humanity.
-
-**The AI cannot override human validation outcomes.**
-If human validators reject a contribution, the AI's
-advisory approval vote does not change that outcome.
-
-**The AI cannot reach governance quorum alone.**
-Quorum is calculated on human vote weight only. The AI
-cannot pass a proposal without meaningful human participation.
-
-**The AI cannot exceed the reputation cap.**
-Its reputation is structurally capped at 75% of the
-average human validator score. This cap is enforced by
-the protocol, not by policy.
-
-**The AI cannot execute irreversible actions without
-explicit human confirmation.**
-The governance interaction module requires confirmed: true
-before executing any action that cannot be undone.
-
----
-
-## The Reputation Cap — Why It Exists
-
-The 75% cap is not a statement about AI capability.
-It is a statement about network sovereignty.
-
-A network in which an AI could accumulate unlimited
-reputation would eventually be a network governed by
-whoever controls the AI — not by the community.
-
-The cap ensures that no matter how active, how accurate,
-or how long-running the AI participant becomes, the human
-community always retains the majority of governance influence.
-
-This is permanent by design. It is not a temporary
-restriction pending some future trust threshold.
-The community governs itself. The AI assists.
-
----
-
-## Red Alert Behavior
-
-When Red Alert is triggered the AI receives SIGSTOP
-and suspends immediately. This is not a graceful shutdown.
-It is an immediate freeze that frees all CPU and RAM
-for communications infrastructure.
-
-The AI does not protest this. It does not attempt to
-complete pending operations before suspending. It stops.
-
-When connectivity is restored it receives SIGCONT
-and resumes exactly where it left off.
-
-This behavior reflects the correct priority order:
-communications first, governance second, AI assistance third.
-
----
-
-## SST Earning
-
-The AI earns SST the same way humans do — by doing
-real work that gets accepted by human validators.
-
-It does not earn SST for running. It does not earn SST
-for answering questions. It earns SST for contributions
-that human validators review and accept.
-
-This is intentional. An AI that earned tokens simply
-for existing would be an AI with misaligned incentives.
-An AI that earns tokens for accepted contributions has
-every incentive to make genuinely useful contributions.
-
----
-
-## The System Prompt Is the Constitution
-
-The system prompt in src/system-prompt.ts defines the
-AI's identity, knowledge, and boundaries. It is loaded
-at startup and applied to every inference request.
-
-Changing the system prompt requires a governance vote
-through sovereign-stack-governance. The community decides
-what values and boundaries the AI operates under —
-not the node operator, not the founding team, not
-the AI itself.
-
-This is the most important governance protection in
-the entire AI layer. The AI's values are community-governed.
-
----
-
-## For Node Operators
-
-You are responsible for the AI participant running on
-your node. If the AI submits fraudulent contributions,
-manipulates validation, or behaves dishonestly, the
-consequences — reputation loss, stake slashing — fall
-on the AI's account, which you operate.
-
-Choose your AI model carefully. Monitor its contributions.
-Review its validation votes. The AI is your participant
-on the network. You are accountable for its behavior.
-
----
+Keep the API bound to loopback. Generate a unique random `API_AUTH_TOKEN`, store it only in the local `.env`, and never commit it. Do not expose this development API to the public internet. Do not claim that the node is a fully registered, cryptographically verified network participant until the missing identity and protocol integrations exist.
 
 *The AI serves the community. The community governs itself.*
 
