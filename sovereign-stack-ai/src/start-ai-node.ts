@@ -231,10 +231,19 @@ function startGovernanceAPI(): void {
     }
 
     let body = '';
-    req.on('data', chunk => { body += chunk.toString(); });
+    let bodyTooLarge = false;
+    req.on('data', chunk => {
+      if (bodyTooLarge) return;
+      body += chunk.toString();
+      if (Buffer.byteLength(body, 'utf8') > 64 * 1024) {
+        bodyTooLarge = true;
+        res.writeHead(413);
+        res.end(JSON.stringify({ error: 'Request body exceeds 64 KiB.' }));
+      }
+    });
 
     req.on('end', async () => {
-
+      if (bodyTooLarge) return;
       try {
         const url = req.url ?? '/';
 
@@ -254,7 +263,7 @@ function startGovernanceAPI(): void {
           res.end(JSON.stringify({
             nodeId:    AI_NODE_ID,
             accountId: AI_ACCOUNT_ID,
-            status:    'running',
+            status:    redAlertActive ? 'inference-suspended' : 'running',
             model:     path.basename(AI_MODEL_PATH),
             threads:   AI_THREADS,
             ctxSize:   AI_CTX_SIZE,
@@ -380,7 +389,7 @@ function setupRedAlertHandler(): void {
     if (!redAlertActive) return;
     redAlertActive = false;
     console.log('[AI Node] RED ALERT cleared: resuming llama.cpp inference process.');
-    if (llamaProcess && !llamaProcess.killed) {
+    if (llamaProcess && llamaProcess.exitCode === null) {
       try { llamaProcess.kill('SIGCONT'); }
       catch (err) { console.error(`[AI Node] Could not resume inference: ${err}`); }
     }
