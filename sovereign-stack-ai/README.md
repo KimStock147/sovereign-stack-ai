@@ -1,205 +1,127 @@
 # Sovereign Stack AI
 
-**The AI participant layer of the Sovereign Stack community communications network.**
+**Experimental local AI-node prototype for the Sovereign Stack Initiative.**
 
-Part of the [Sovereign Stack Initiative](https://github.com/SovereignStackInitiative) — community-owned, censorship-resistant communications infrastructure built in the spirit of the United States 250th Anniversary.
+This repository contains a local llama.cpp assistant, a basic health monitor, and an early governance-intent interface. It is not a production network participant and does not currently provide a complete identity, governance, staking, token, or communications integration.
 
-Founded by Kim Stock · Public Domain · Built on Signum
+The governing principle is firm: **AI may assist, but it cannot grant itself human authority or make binding decisions.**
 
----
+## Current implementation status
 
-## What This Is
+| Area | Current status |
+|---|---|
+| Local llama.cpp inference | Startup prototype |
+| Local chat and explanation | Implemented prototype |
+| Basic Signum/Nostr health checks | Best-effort HTTP checks |
+| Local operator authentication | Implemented for `/governance`; shared secret only |
+| Human identity verification | Not implemented |
+| Nostr key management / Signum identity binding | Not implemented |
+| Governance write operations | Disabled; fail closed |
+| Contributions, capabilities, disputes, voting, staking | Not implemented in this repository |
+| SST minting / reward settlement | Not implemented in this repository |
+| Red Alert inference suspension | Child-process control via SIGUSR1/SIGUSR2 |
+| Community-governed prompt enforcement | Not implemented; prompt is application configuration |
 
-The Sovereign Stack AI is a local, offline-capable AI participant that runs on the founding node hardware. It is not a cloud service. It is not a dependency on any external provider. It runs entirely on your own hardware using open-source models via llama.cpp.
+Do not interpret a configured participant ID or Signum account as proof that a person is human. The local API credential authenticates possession of a node-operator secret only. It is not a decentralized identity credential.
 
-The AI is a registered participant in the Sovereign Stack network — it has its own Nostr keypair, its own Signum account, earns SST tokens for accepted contributions, and operates under the Five Pillars.
+## Four intended functions
 
-Its votes are advisory. Its reputation is capped at 75% of the human validator average. Human governance is always binding. The AI serves the community. It does not govern it.
+1. **Demonstration assistant** — explain the project in plain language and distinguish working code from plans.
+2. **Governance interaction assistant** — eventually translate human requests into verified SDK operations. At present, state-changing actions are deliberately disabled.
+3. **Node health monitor** — perform best-effort checks against configured local services and write local alerts.
+4. **Radio and mesh operations assistant** — provide operator information; it does not currently control radio hardware.
 
----
+## Requirements
 
-## The Four Functions
+- Linux or another supported Node.js environment
+- Node.js 18 or newer
+- llama.cpp `llama-server`
+- A compatible local GGUF model
+- Dependencies installed with `npm install`
 
-**1. Demonstration Assistant**
-Answers questions about the Sovereign Stack in plain language for visitors during community demonstrations. Explains the Five Pillars, the physical layer, the governance layer, and the token economy honestly.
+## Quick start
 
-**2. Governance Interaction Assistant**
-Translates natural language requests into governance SDK calls. Helps community members submit contributions, register capabilities, cast votes, and create proposals without needing to understand the technical interface.
-
-**3. Node Health Monitor**
-Continuously monitors Signum node sync status, Nostr relay connectivity, SST minting queue, battery voltage, Starlink signal quality, and LoRa mesh activity. Publishes alerts when anomalies are detected. Suspends immediately when Red Alert is active.
-
-**4. Ham Radio and Mesh Operations Assistant**
-Assists operators with frequency selection, propagation conditions, JS8Call message formatting, Meshtastic channel configuration, and emergency communication protocols.
-
----
-
-## Hardware Requirements
-
-Minimum viable:
-- Linux Mint on any modern 64-bit machine
-- 8GB RAM (6-8GB for the model alone)
-- 5GB disk space for the model file
-
-Recommended (SSB v2.0 founding node spec):
-- AMD Ryzen or Intel Core i5/i7
-- 32GB RAM
-- 1TB NVMe SSD
-
-The AI runs at nice +15 priority — communications infrastructure always takes precedence.
-
----
-
-## Quick Start
-
-### 1. Install llama.cpp
-
-```bash
-sudo apt install build-essential cmake git
-git clone https://github.com/ggerganov/llama.cpp ~/llama.cpp
-cd ~/llama.cpp
-make -j$(nproc) llama-server
-```
-
-### 2. Download the model
-
-```bash
-mkdir -p ~/models
-cd ~/models
-wget https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/main/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf \
-  -O llama-3.1-8b-q4_k_m.gguf
-```
-
-Approximately 4.5GB download. This is a one-time download.
-
-### 3. Install dependencies
+Install llama.cpp and obtain a compatible model using the upstream llama.cpp instructions. Then:
 
 ```bash
 npm install
-```
-
-### 4. Configure
-
-```bash
 cp .env.example .env
-nano .env
 ```
 
-Set at minimum:
-```
-AI_MODEL_PATH=~/models/llama-3.1-8b-q4_k_m.gguf
-AI_NODE_ID=ssi-ai-node-001
-AI_ACCOUNT_ID=your-signum-account-id
-```
-
-### 5. Start the AI node
+Set `AI_MODEL_PATH`, `AI_NODE_ID`, and the local service URLs in `.env`. Start the node:
 
 ```bash
 npm run start
 ```
 
----
+The API binds to `127.0.0.1`; it is not intended to be exposed directly to the internet.
 
-## API Endpoints
+## Local governance API authentication
 
-The AI exposes a local API on port 8081 (localhost only — not externally accessible).
+The `/governance` endpoint fails closed unless all three values are configured:
+
+- `API_AUTH_TOKEN`: a random secret of at least 32 characters
+- `HUMAN_PARTICIPANT_ID`: the node operator's configured participant label
+- `HUMAN_SIGNUM_ACCOUNT_ID`: the operator's configured Signum account
+
+Generate a token locally:
+
+```bash
+openssl rand -hex 32
+```
+
+Put the result in the local `.env` file only. Never commit it or paste it into an issue or chat. The client must send:
+
+```http
+Authorization: Bearer YOUR_LOCAL_API_TOKEN
+Content-Type: application/json
+```
+
+The server ignores participant IDs, account IDs, participant types, and `confirmed` flags supplied in the request body. Identity fields come from local server configuration after the token check. This is a local operator access control, **not** cryptographic proof of human identity.
+
+Example:
+
+```bash
+curl -X POST http://127.0.0.1:8081/governance \
+  -H "Authorization: Bearer $API_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"naturalLanguage":"Explain the Five Pillars"}'
+```
+
+Only read-only explanation and health intents are currently executable. Every other recognized action returns `not_implemented` and makes no governance or blockchain change. The model's own `requiresConfirmation` output is never treated as authorization.
+
+## API endpoints
 
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/health` | GET | Complete node health status |
-| `/status` | GET | AI node status and configuration |
-| `/chat` | POST | Conversational interface |
-| `/governance` | POST | Natural language to governance action |
-| `/explain` | POST | Plain language explanations |
+| `/health` | GET | Best-effort local service health |
+| `/status` | GET | Local process status |
+| `/chat` | POST | Local conversational interface |
+| `/governance` | POST | Authenticated, read-only intent interface; writes disabled |
+| `/explain` | POST | Plain-language explanation |
 
-### Example — Chat
+## Red Alert process control
 
-```bash
-curl -X POST http://localhost:8081/chat \
-  -H "Content-Type: application/json" \
-  -d '{
-    "sessionId": "visitor-001",
-    "message": "What is the Sovereign Stack?"
-  }'
-```
+The Node.js API must remain alive to report status and coordinate recovery. Therefore, do **not** send SIGSTOP to the Node.js process. SIGSTOP cannot be caught by an application signal handler.
 
-### Example — Governance
+Instead, the node listens for catchable control signals:
 
-```bash
-curl -X POST http://localhost:8081/governance \
-  -H "Content-Type: application/json" \
-  -d '{
-    "participantId": "participant-123",
-    "participantAccount": "SIGNA-XXXX-XXXX-XXXX-XXXXX",
-    "naturalLanguage": "I want to check my reputation score"
-  }'
-```
+- `SIGUSR1`: suspend the llama.cpp child process with SIGSTOP.
+- `SIGUSR2`: resume the llama.cpp child process with SIGCONT.
+- `SIGTERM`: request a graceful shutdown.
 
-### Example — Health Check
+This stops inference CPU activity but does not free the child process's resident memory. A separate resource supervisor is still required for complete resource budgeting and hardware failover. The control signals must be sent by a trusted local supervisor; this repository does not yet authenticate a remote Red Alert command.
 
-```bash
-curl http://localhost:8081/health
-```
+## Security boundaries and remaining work
 
----
+Before enabling state-changing governance operations, integrate a verified identity provider and cryptographic proof of account control; bind Nostr and Signum identities explicitly; add a server-side action allowlist and independent confirmation challenge bound to the exact action, parameters, and authenticated principal; then add durable storage, transaction verification, replay protection, and tests.
 
-## Red Alert Behavior
+The local system prompt is guidance for the model, not a security boundary. It cannot enforce governance rules by itself. Governance and identity rules must be enforced by code and the network protocol.
 
-When the Sovereign Switchboard triggers Red Alert — critical battery, WAN loss, or manual activation — the AI node receives SIGSTOP and suspends immediately. All CPU and RAM resources are freed for communications infrastructure.
-
-When connectivity is restored the AI receives SIGCONT and resumes exactly where it left off. No restart required.
-
-This behavior is managed by the Resource Guard daemon (sovereign-stack-blueprint repo).
-
----
-
-## The System Prompt
-
-The AI's identity, knowledge, and boundaries are defined in `src/system-prompt.ts`. This is the AI's constitution — the Five Pillars expressed as operational instructions.
-
-The system prompt cannot be changed without a community governance vote through the sovereign-stack-governance repository. This ensures the AI's values remain aligned with the community's values over time.
-
----
-
-## SST Earning
-
-The AI participant earns SST tokens for accepted contributions at 50% of the human base rate (5 SST per accepted contribution). Its reputation is capped at 75% of the average human validator score regardless of how many correct contributions it makes.
-
-Configure the AI's Signum account in `.env`:
-```
-AI_ACCOUNT_ID=your-ai-signum-account-id
-```
-
----
-
-## Dependencies
-
-This repository depends on:
-- `sovereign-stack-governance` — for reputation, staking, and governance hooks
-- `sovereign-stack-blueprint` — for shared constants and configuration
-- `llama.cpp` — for local AI inference
-- `@signumjs/core` — for Signum blockchain connectivity
-
----
-
-## The Five Pillars
-
-**Identity** — The AI has its own cryptographic identity. Self-sovereign. Verifiable offline.
-
-**Contribution** — The AI submits real contributions. Validated by humans. Anchored on Signum.
-
-**Validation** — The AI's votes are advisory. Human validators make binding decisions.
-
-**Reputation** — The AI earns reputation honestly. Capped structurally. Cannot outrank the community it serves.
-
-**Incentives** — The AI earns SST for accepted contributions. Same rules as everyone else.
-
----
+See [Security Boundaries](docs/SECURITY-BOUNDARIES.md) and the [AI Participant Guide](docs/AI-PARTICIPANT-GUIDE.md).
 
 ## License
 
 Public Domain with attribution to Kim Stock and the Sovereign Stack Initiative.
-
-Built on Signum · Developed in the spirit of the United States 250th Anniversary
 
 *Communicate freely and prosper.* 🖖
