@@ -134,93 +134,53 @@ Respond ONLY with valid JSON in this exact format:
  */
 export async function executeGovernanceAction(
   response: GovernanceResponse,
-  request:  GovernanceRequest
+  request: GovernanceRequest
 ): Promise<GovernanceResponse> {
+  // Fail closed. The AI's parser output is untrusted input and must never
+  // authorize a state-changing operation or assign a participant type.
+  const readOnlyActions = new Set(['EXPLAIN', 'CHECK_HEALTH']);
 
-  if (response.requiresConfirmation && !response.confirmed) {
+  if (!readOnlyActions.has(response.action)) {
     return {
       ...response,
-      advisory: `Please confirm: ${response.understood} — Reply YES to proceed.`,
+      requiresConfirmation: true,
+      confirmed: false,
+      result: { status: 'not_implemented', action: response.action },
+      advisory:
+        'This operation is not enabled in this AI-node repository. ' +
+        'No governance state or blockchain transaction was changed. ' +
+        'A verified identity provider, governance SDK adapter, and ' +
+        'server-enforced human confirmation flow must be integrated first.',
     };
   }
 
-  console.log(`[AI Governance] Executing: ${response.action} for ${request.participantId}`);
-
   try {
-    switch (response.action) {
-
-      case 'CHECK_REPUTATION': {
-        const { getReputation } = await import('../core/reputation.js');
-        const rep = getReputation(request.participantId);
-        return { ...response, result: rep,
-          advisory: `Your current reputation score is ${rep.score}.` };
-      }
-
-      case 'CHECK_REWARDS': {
-        const { getRewardTotals } = await import('../core/sst.js');
-        const totals = getTransfersForRecipient(request.participantId);
-        const sstTotal = totals.reduce((sum, t) => sum + t.amountSST, 0);
-        return { ...response, result: { sstTotal },
-          advisory: `You have earned ${sstTotal} SST on this node.` };
-      }
-
-      case 'CHECK_HEALTH': {
-        const health = await getNodeHealth();
-        return { ...response, result: health,
-          advisory: health.redAlert
-            ? '⚠️ RED ALERT is active. All resources dedicated to communications.'
-            : '✓ Node is healthy and operational.' };
-      }
-
-      case 'STAKE_SST': {
-        const { registerStake } = await import('../core/staking.js');
-        const amount = (response.parameters.amount as number) ?? 100;
-        const stake  = registerStake(
-          request.participantId, 'human',
-          request.participantAccount, amount
-        );
-        return { ...response, result: stake,
-          advisory: `Staked ${amount} SST. You are now a qualified validator.` };
-      }
-
-      case 'CREATE_PROPOSAL': {
-        const { createProposal } = await import('../core/governance.js');
-        const proposal = createProposal(
-          request.participantId, 'human',
-          (response.parameters.title    as string) ?? 'Community Proposal',
-          (response.parameters.description as string) ?? request.naturalLanguage,
-          'other'
-        );
-        return { ...response, result: proposal,
-          advisory: `Proposal created. ID: ${proposal.id}. Voting open for 72 hours.` };
-      }
-
-      case 'CAST_VOTE': {
-        const { castVote } = await import('../core/governance.js');
-        const vote = castVote(
-          (response.parameters.proposalId as string) ?? '',
-          request.participantId, 'human',
-          (response.parameters.decision   as 'yes' | 'no' | 'abstain') ?? 'abstain'
-        );
-        return { ...response, result: vote,
-          advisory: `Vote recorded. Remember: your vote carries weight based on reputation × stake.` };
-      }
-
-      case 'EXPLAIN': {
-        const explanation = await generateExplanation(request.naturalLanguage);
-        return { ...response, result: explanation, advisory: explanation };
-      }
-
-      default:
-        return { ...response,
-          advisory: 'I understood your request but this action requires the full CLI. ' +
-                    'Run: sstack --help for available commands.' };
+    if (response.action === 'CHECK_HEALTH') {
+      const health = await getNodeHealth();
+      return {
+        ...response,
+        requiresConfirmation: false,
+        result: health,
+        advisory: health.redAlert
+          ? 'RED ALERT is active. AI inference is suspended.'
+          : 'Health information retrieved. This is a local node report.',
+      };
     }
 
+    if (response.action === 'EXPLAIN') {
+      const explanation = await generateExplanation(request.naturalLanguage);
+      return {
+        ...response,
+        requiresConfirmation: false,
+        result: explanation,
+        advisory: explanation,
+      };
+    }
+
+    return { ...response, advisory: 'Unsupported read-only operation.' };
   } catch (err) {
-    console.error(`[AI Governance] Execution failed: ${err}`);
-    return { ...response,
-      advisory: `Action failed: ${err}. Please try again or use the CLI directly.` };
+    console.error(`[AI Governance] Read-only request failed: ${err}`);
+    return { ...response, advisory: 'Request failed. No state-changing action was attempted.' };
   }
 }
 
