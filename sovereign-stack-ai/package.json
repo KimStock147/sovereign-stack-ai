@@ -26,9 +26,9 @@
   "author": "Kim Stock — Sovereign Stack Initiative",
   "license": "Unlicense",
   "dependencies": {
-    "@signumjs/core": "^2.4.0",
-    "@signumjs/crypto": "^2.4.0",
-    "@signumjs/util": "^2.4.0",
+    "@signumjs/core": "^3.3.7",
+    "@signumjs/crypto": "^3.3.7",
+    "@signumjs/util": "^3.3.7",
     "dotenv": "^16.0.0",
     "uuid": "^9.0.0"
   },
