@@ -32,7 +32,7 @@ export interface GovernanceResponse {
 export interface HealthStatus {
   signumNode:    { synced: boolean; blockHeight: number; peers: number };
   nostrRelay:    { online: boolean; eventCount: number };
-  sstMinting:    { queueDepth: number; lastMintTxId?: string };
+  sstMinting:    { available: boolean; queueDepth?: number; lastMintTxId?: string };
   battery?:      { voltageV: number; percentCharge: number; status: string };
   starlink?:     { signalQuality: number; obstructionPercent: number };
   loraMesh?:     { nodesVisible: number; lastMessage?: string };
@@ -134,93 +134,53 @@ Respond ONLY with valid JSON in this exact format:
  */
 export async function executeGovernanceAction(
   response: GovernanceResponse,
-  request:  GovernanceRequest
+  request: GovernanceRequest
 ): Promise<GovernanceResponse> {
+  // Fail closed. The AI's parser output is untrusted input and must never
+  // authorize a state-changing operation or assign a participant type.
+  const readOnlyActions = new Set(['EXPLAIN', 'CHECK_HEALTH']);
 
-  if (response.requiresConfirmation && !response.confirmed) {
+  if (!readOnlyActions.has(response.action)) {
     return {
       ...response,
-      advisory: `Please confirm: ${response.understood} — Reply YES to proceed.`,
+      requiresConfirmation: true,
+      confirmed: false,
+      result: { status: 'not_implemented', action: response.action },
+      advisory:
+        'This operation is not enabled in this AI-node repository. ' +
+        'No governance state or blockchain transaction was changed. ' +
+        'A verified identity provider, governance SDK adapter, and ' +
+        'server-enforced human confirmation flow must be integrated first.',
     };
   }
 
-  console.log(`[AI Governance] Executing: ${response.action} for ${request.participantId}`);
-
   try {
-    switch (response.action) {
-
-      case 'CHECK_REPUTATION': {
-        const { getReputation } = await import('../core/reputation.js');
-        const rep = getReputation(request.participantId);
-        return { ...response, result: rep,
-          advisory: `Your current reputation score is ${rep.score}.` };
-      }
-
-      case 'CHECK_REWARDS': {
-        const { getRewardTotals } = await import('../core/sst.js');
-        const totals = getTransfersForRecipient(request.participantId);
-        const sstTotal = totals.reduce((sum, t) => sum + t.amountSST, 0);
-        return { ...response, result: { sstTotal },
-          advisory: `You have earned ${sstTotal} SST on this node.` };
-      }
-
-      case 'CHECK_HEALTH': {
-        const health = await getNodeHealth();
-        return { ...response, result: health,
-          advisory: health.redAlert
-            ? '⚠️ RED ALERT is active. All resources dedicated to communications.'
-            : '✓ Node is healthy and operational.' };
-      }
-
-      case 'STAKE_SST': {
-        const { registerStake } = await import('../core/staking.js');
-        const amount = (response.parameters.amount as number) ?? 100;
-        const stake  = registerStake(
-          request.participantId, 'human',
-          request.participantAccount, amount
-        );
-        return { ...response, result: stake,
-          advisory: `Staked ${amount} SST. You are now a qualified validator.` };
-      }
-
-      case 'CREATE_PROPOSAL': {
-        const { createProposal } = await import('../core/governance.js');
-        const proposal = createProposal(
-          request.participantId, 'human',
-          (response.parameters.title    as string) ?? 'Community Proposal',
-          (response.parameters.description as string) ?? request.naturalLanguage,
-          'other'
-        );
-        return { ...response, result: proposal,
-          advisory: `Proposal created. ID: ${proposal.id}. Voting open for 72 hours.` };
-      }
-
-      case 'CAST_VOTE': {
-        const { castVote } = await import('../core/governance.js');
-        const vote = castVote(
-          (response.parameters.proposalId as string) ?? '',
-          request.participantId, 'human',
-          (response.parameters.decision   as 'yes' | 'no' | 'abstain') ?? 'abstain'
-        );
-        return { ...response, result: vote,
-          advisory: `Vote recorded. Remember: your vote carries weight based on reputation × stake.` };
-      }
-
-      case 'EXPLAIN': {
-        const explanation = await generateExplanation(request.naturalLanguage);
-        return { ...response, result: explanation, advisory: explanation };
-      }
-
-      default:
-        return { ...response,
-          advisory: 'I understood your request but this action requires the full CLI. ' +
-                    'Run: sstack --help for available commands.' };
+    if (response.action === 'CHECK_HEALTH') {
+      const health = await getNodeHealth();
+      return {
+        ...response,
+        requiresConfirmation: false,
+        result: health,
+        advisory: health.redAlert
+          ? 'A Red Alert condition is present. Inference suspension is controlled separately by the local supervisor.'
+          : 'Health information retrieved. This is a local node report.',
+      };
     }
 
+    if (response.action === 'EXPLAIN') {
+      const explanation = await generateExplanation(request.naturalLanguage);
+      return {
+        ...response,
+        requiresConfirmation: false,
+        result: explanation,
+        advisory: explanation,
+      };
+    }
+
+    return { ...response, advisory: 'Unsupported read-only operation.' };
   } catch (err) {
-    console.error(`[AI Governance] Execution failed: ${err}`);
-    return { ...response,
-      advisory: `Action failed: ${err}. Please try again or use the CLI directly.` };
+    console.error(`[AI Governance] Read-only request failed: ${err}`);
+    return { ...response, advisory: 'Request failed. No state-changing action was attempted.' };
   }
 }
 
@@ -307,7 +267,7 @@ export async function getNodeHealth(): Promise<HealthStatus> {
   const status: HealthStatus = {
     signumNode: { synced: false, blockHeight: 0, peers: 0 },
     nostrRelay: { online: false, eventCount: 0 },
-    sstMinting: { queueDepth: 0 },
+    sstMinting: { available: false },
     redAlert:   false,
     aiStatus:   'running',
     timestamp:  new Date(),
@@ -338,17 +298,8 @@ export async function getNodeHealth(): Promise<HealthStatus> {
     status.nostrRelay.online = false;
   }
 
-  // ── SST minting queue ────────────────────────────────────
-  try {
-    const { getTransferLedger } = await import('../core/sst.js');
-    const ledger = getTransferLedger();
-    status.sstMinting = {
-      queueDepth:    ledger.filter(t => !t.txId && !t.dryRun).length,
-      lastMintTxId:  ledger.filter(t => t.txId).pop()?.txId,
-    };
-  } catch {
-    // SST module not available
-  }
+  // SST ledger integration is not present in this repository.
+  status.sstMinting = { available: false };
 
   // ── Victron battery check (Phase 4 — VE.Direct USB) ──────
   const batteryVoltage = parseFloat(process.env.BATTERY_VOLTAGE_V ?? '0');
@@ -422,7 +373,7 @@ export function startHealthMonitor(nodeId: string): NodeJS.Timeout {
 
       // Red Alert — suspend monitoring output, let infrastructure work
       if (health.redAlert) {
-        console.log(`[AI Health Monitor] RED ALERT active — monitoring suspended`);
+        console.log(`[AI Health Monitor] Red Alert condition present — suppressing routine alerts.`);
         return;
       }
 
@@ -471,16 +422,3 @@ export function startHealthMonitor(nodeId: string): NodeJS.Timeout {
   }, 60_000); // Every 60 seconds
 }
 
-// ── Helper ────────────────────────────────────────────────────
-
-function getTransfersForRecipient(recipientId: string) {
-  try {
-    // Lazy import to avoid circular dependency
-    const { getTransferLedger } = require('../core/sst.js');
-    return getTransferLedger().filter((t: { recipientId: string }) =>
-      t.recipientId === recipientId
-    );
-  } catch {
-    return [];
-  }
-}

@@ -5,8 +5,8 @@
 //
 //  This script:
 //  1. Verifies llama.cpp is installed and the model exists
-//  2. Registers the AI as a network participant with its own
-//     Nostr keypair and Signum account
+//  2. Reports the local AI node identifier (network registration
+//     and Nostr/Signum identity binding are not implemented)
 //  3. Starts llama.cpp with SSB v2.0 resource constraints
 //  4. Starts the health monitoring loop
 //  5. Exposes the governance interaction API on port 8081
@@ -43,7 +43,7 @@ import {
   publishHealthAlert,
   type ConversationMessage,
 } from './governance-interaction.js';
-import { onParticipantRegistered } from '../integration/hooks.js';
+import { authenticateOperator } from './security.js';
 
 // ── Configuration ─────────────────────────────────────────────
 
@@ -61,6 +61,7 @@ const conversations = new Map<string, ConversationMessage[]>();
 
 let llamaProcess: ChildProcess | null = null;
 let monitorInterval: NodeJS.Timeout  | null = null;
+let redAlertActive = false;
 
 // ── Pre-flight Checks ─────────────────────────────────────────
 
@@ -140,14 +141,9 @@ async function preflight(): Promise<boolean> {
 // ── Register AI as Network Participant ────────────────────────
 
 function registerAIParticipant(): void {
-  try {
-    onParticipantRegistered(AI_NODE_ID, 'ai');
-    console.log(`  ✓ AI registered as network participant: ${AI_NODE_ID}`);
-    console.log(`    Type: AI | Reputation cap: 75% of human average`);
-    console.log(`    SST earning rate: 5 SST per accepted contribution`);
-  } catch (err) {
-    console.warn(`  ⚠ Could not register AI participant: ${err}`);
-  }
+  console.log(`  ℹ AI node identity configured locally: ${AI_NODE_ID}`);
+  console.log('  ℹ Network registration is not implemented in this repository.');
+  console.log('  ℹ No on-chain identity or SST earning is claimed by this startup step.');
 }
 
 // ── Start llama.cpp Server ────────────────────────────────────
@@ -226,7 +222,7 @@ function startGovernanceAPI(): void {
   const server = http.createServer(async (req, res) => {
 
     res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    // Same-origin/local API only. Do not enable wildcard browser CORS.
 
     if (req.method === 'OPTIONS') {
       res.writeHead(200);
@@ -235,16 +231,27 @@ function startGovernanceAPI(): void {
     }
 
     let body = '';
-    req.on('data', chunk => { body += chunk.toString(); });
+    let bodyTooLarge = false;
+    req.on('data', chunk => {
+      if (bodyTooLarge) return;
+      body += chunk.toString();
+      if (Buffer.byteLength(body, 'utf8') > 64 * 1024) {
+        bodyTooLarge = true;
+        res.writeHead(413);
+        res.end(JSON.stringify({ error: 'Request body exceeds 64 KiB.' }));
+      }
+    });
 
     req.on('end', async () => {
-
+      if (bodyTooLarge) return;
       try {
         const url = req.url ?? '/';
 
         // ── GET /health ─────────────────────────────────────
         if (req.method === 'GET' && url === '/health') {
           const health = await getNodeHealth();
+          health.redAlert = redAlertActive || health.redAlert;
+          if (redAlertActive) health.aiStatus = 'suspended';
           res.writeHead(200);
           res.end(JSON.stringify(health, null, 2));
           return;
@@ -256,7 +263,7 @@ function startGovernanceAPI(): void {
           res.end(JSON.stringify({
             nodeId:    AI_NODE_ID,
             accountId: AI_ACCOUNT_ID,
-            status:    'running',
+            status:    redAlertActive ? 'inference-suspended' : 'running',
             model:     path.basename(AI_MODEL_PATH),
             threads:   AI_THREADS,
             ctxSize:   AI_CTX_SIZE,
@@ -296,21 +303,40 @@ function startGovernanceAPI(): void {
 
         // ── POST /governance ────────────────────────────────
         if (req.method === 'POST' && url === '/governance') {
-          const payload = JSON.parse(body) as {
-            participantId:      string;
-            participantAccount: string;
-            naturalLanguage:    string;
-            confirmed?:         boolean;
-          };
+          const auth = authenticateOperator(req.headers.authorization);
+          if (!auth.ok) {
+            const notConfigured = auth.reason.startsWith('Governance API authentication');
+            res.writeHead(notConfigured ? 503 : 401);
+            res.end(JSON.stringify({ error: auth.reason }));
+            return;
+          }
 
-          const parsed   = await parseGovernanceIntent(payload);
-          const executed = await executeGovernanceAction(
-            { ...parsed, confirmed: payload.confirmed },
-            payload
-          );
+          const payload = JSON.parse(body) as { naturalLanguage?: string };
+          if (typeof payload.naturalLanguage !== 'string' ||
+              payload.naturalLanguage.trim().length === 0 ||
+              payload.naturalLanguage.length > 4000) {
+            res.writeHead(400);
+            res.end(JSON.stringify({ error: 'naturalLanguage must be a non-empty string of at most 4000 characters.' }));
+            return;
+          }
+
+          // Identity and account are sourced only from server configuration
+          // after local operator authentication. Client-supplied identity,
+          // account, type, and confirmed flags are deliberately ignored.
+          const request = {
+            participantId: auth.operator.participantId,
+            participantAccount: auth.operator.participantAccount,
+            naturalLanguage: payload.naturalLanguage,
+          };
+          const parsed = await parseGovernanceIntent(request);
+          const executed = await executeGovernanceAction(parsed, request);
 
           res.writeHead(200);
-          res.end(JSON.stringify(executed, null, 2));
+          res.end(JSON.stringify({
+            ...executed,
+            identityAssurance: auth.operator.assurance,
+            note: 'Local operator authentication is not proof of decentralized human identity.',
+          }, null, 2));
           return;
         }
 
@@ -347,24 +373,30 @@ function startGovernanceAPI(): void {
 // ── Red Alert Handler ─────────────────────────────────────────
 
 function setupRedAlertHandler(): void {
-
-  process.on('SIGSTOP', () => {
-    console.log(`[AI Node] SIGSTOP received — Red Alert active. Suspending.`);
-    if (monitorInterval) {
-      clearInterval(monitorInterval);
-      monitorInterval = null;
+  // SIGSTOP cannot be caught by any process. Use catchable control signals
+  // to stop/resume only the llama.cpp child; keep this API and monitor alive.
+  process.on('SIGUSR1', () => {
+    if (redAlertActive) return;
+    redAlertActive = true;
+    console.warn('[AI Node] RED ALERT: suspending llama.cpp inference process.');
+    if (llamaProcess && llamaProcess.exitCode === null) {
+      try { llamaProcess.kill('SIGSTOP'); }
+      catch (err) { console.error(`[AI Node] Could not suspend inference: ${err}`); }
     }
   });
 
-  process.on('SIGCONT', () => {
-    console.log(`[AI Node] SIGCONT received — resuming normal operation.`);
-    if (!monitorInterval) {
-      monitorInterval = startHealthMonitor(AI_NODE_ID);
+  process.on('SIGUSR2', () => {
+    if (!redAlertActive) return;
+    redAlertActive = false;
+    console.log('[AI Node] RED ALERT cleared: resuming llama.cpp inference process.');
+    if (llamaProcess && llamaProcess.exitCode === null) {
+      try { llamaProcess.kill('SIGCONT'); }
+      catch (err) { console.error(`[AI Node] Could not resume inference: ${err}`); }
     }
   });
 
   process.on('SIGTERM', () => {
-    console.log(`[AI Node] Shutting down gracefully...`);
+    console.log('[AI Node] Shutting down gracefully...');
     if (llamaProcess) llamaProcess.kill('SIGTERM');
     if (monitorInterval) clearInterval(monitorInterval);
     process.exit(0);
@@ -409,11 +441,11 @@ async function main(): Promise<void> {
 ║  ✓  SOVEREIGN STACK AI NODE RUNNING                          ║
 ╚══════════════════════════════════════════════════════════════╝
 
-  The AI is now a registered participant in the Sovereign Stack.
-  Votes: advisory only.
-  Reputation: capped at 75% of human average.
+  Local AI process is running; network registration is not implemented.
+  Governance writes: disabled until verified identity and SDK integration.
+  On-chain reputation: not integrated in this repository.
   Resources: nice +15, max ${AI_THREADS} threads, ${AI_CTX_SIZE} token context.
-  Red Alert: will suspend immediately on SIGSTOP.
+  Red Alert: SIGUSR1 suspends llama.cpp; SIGUSR2 resumes it.
 
   API endpoints available at http://127.0.0.1:${AI_PORT}/
     GET  /health      — node health status
