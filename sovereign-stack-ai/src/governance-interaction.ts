@@ -162,7 +162,7 @@ export async function executeGovernanceAction(
         requiresConfirmation: false,
         result: health,
         advisory: health.redAlert
-          ? 'RED ALERT is active. AI inference is suspended.'
+          ? 'A Red Alert condition is present. Inference suspension is controlled separately by the local supervisor.'
           : 'Health information retrieved. This is a local node report.',
       };
     }
@@ -373,7 +373,7 @@ export function startHealthMonitor(nodeId: string): NodeJS.Timeout {
 
       // Red Alert — suspend monitoring output, let infrastructure work
       if (health.redAlert) {
-        console.log(`[AI Health Monitor] RED ALERT active — monitoring suspended`);
+        console.log(`[AI Health Monitor] Red Alert condition present — suppressing routine alerts.`);
         return;
       }
 
