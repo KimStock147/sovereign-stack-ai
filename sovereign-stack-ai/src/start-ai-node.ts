@@ -370,7 +370,7 @@ function setupRedAlertHandler(): void {
     if (redAlertActive) return;
     redAlertActive = true;
     console.warn('[AI Node] RED ALERT: suspending llama.cpp inference process.');
-    if (llamaProcess && !llamaProcess.killed) {
+    if (llamaProcess && llamaProcess.exitCode === null) {
       try { llamaProcess.kill('SIGSTOP'); }
       catch (err) { console.error(`[AI Node] Could not suspend inference: ${err}`); }
     }
@@ -432,9 +432,9 @@ async function main(): Promise<void> {
 ║  ✓  SOVEREIGN STACK AI NODE RUNNING                          ║
 ╚══════════════════════════════════════════════════════════════╝
 
-  The AI is now a registered participant in the Sovereign Stack.
-  Votes: advisory only.
-  Reputation: capped at 75% of human average.
+  Local AI process is running; network registration is not implemented.
+  Governance writes: disabled until verified identity and SDK integration.
+  On-chain reputation: not integrated in this repository.
   Resources: nice +15, max ${AI_THREADS} threads, ${AI_CTX_SIZE} token context.
   Red Alert: SIGUSR1 suspends llama.cpp; SIGUSR2 resumes it.
 
