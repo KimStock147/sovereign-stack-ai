@@ -32,7 +32,7 @@ export interface GovernanceResponse {
 export interface HealthStatus {
   signumNode:    { synced: boolean; blockHeight: number; peers: number };
   nostrRelay:    { online: boolean; eventCount: number };
-  sstMinting:    { queueDepth: number; lastMintTxId?: string };
+  sstMinting:    { available: boolean; queueDepth?: number; lastMintTxId?: string };
   battery?:      { voltageV: number; percentCharge: number; status: string };
   starlink?:     { signalQuality: number; obstructionPercent: number };
   loraMesh?:     { nodesVisible: number; lastMessage?: string };
@@ -267,7 +267,7 @@ export async function getNodeHealth(): Promise<HealthStatus> {
   const status: HealthStatus = {
     signumNode: { synced: false, blockHeight: 0, peers: 0 },
     nostrRelay: { online: false, eventCount: 0 },
-    sstMinting: { queueDepth: 0 },
+    sstMinting: { available: false },
     redAlert:   false,
     aiStatus:   'running',
     timestamp:  new Date(),
@@ -298,17 +298,8 @@ export async function getNodeHealth(): Promise<HealthStatus> {
     status.nostrRelay.online = false;
   }
 
-  // ── SST minting queue ────────────────────────────────────
-  try {
-    const { getTransferLedger } = await import('../core/sst.js');
-    const ledger = getTransferLedger();
-    status.sstMinting = {
-      queueDepth:    ledger.filter(t => !t.txId && !t.dryRun).length,
-      lastMintTxId:  ledger.filter(t => t.txId).pop()?.txId,
-    };
-  } catch {
-    // SST module not available
-  }
+  // SST ledger integration is not present in this repository.
+  status.sstMinting = { available: false };
 
   // ── Victron battery check (Phase 4 — VE.Direct USB) ──────
   const batteryVoltage = parseFloat(process.env.BATTERY_VOLTAGE_V ?? '0');
@@ -431,16 +422,3 @@ export function startHealthMonitor(nodeId: string): NodeJS.Timeout {
   }, 60_000); // Every 60 seconds
 }
 
-// ── Helper ────────────────────────────────────────────────────
-
-function getTransfersForRecipient(recipientId: string) {
-  try {
-    // Lazy import to avoid circular dependency
-    const { getTransferLedger } = require('../core/sst.js');
-    return getTransferLedger().filter((t: { recipientId: string }) =>
-      t.recipientId === recipientId
-    );
-  } catch {
-    return [];
-  }
-}
