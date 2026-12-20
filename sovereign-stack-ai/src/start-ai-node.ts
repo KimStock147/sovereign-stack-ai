@@ -5,8 +5,8 @@
 //
 //  This script:
 //  1. Verifies llama.cpp is installed and the model exists
-//  2. Registers the AI as a network participant with its own
-//     Nostr keypair and Signum account
+//  2. Reports the local AI node identifier (network registration
+//     and Nostr/Signum identity binding are not implemented)
 //  3. Starts llama.cpp with SSB v2.0 resource constraints
 //  4. Starts the health monitoring loop
 //  5. Exposes the governance interaction API on port 8081
